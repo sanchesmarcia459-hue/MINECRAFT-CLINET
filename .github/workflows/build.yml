@@ -1,0 +1,64 @@
+name: build-apk
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      - name: Setup NDK r26.1
+        run: |
+          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;26.1.10909125"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> $GITHUB_ENV
+
+      - name: Setup CMake
+        run: |
+          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "cmake;3.22.1"
+          echo "CMAKE=$ANDROID_HOME/cmake/3.22.1/bin/cmake" >> $GITHUB_ENV
+          echo "NINJA=$ANDROID_HOME/cmake/3.22.1/bin/ninja" >> $GITHUB_ENV
+
+      - name: Build native core
+        run: |
+          $CMAKE -S aim-core -B aim-core/build-android \
+            -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_MAKE_PROGRAM=$NINJA
+          $CMAKE --build aim-core/build-android
+
+      - name: Copy .so into Android project
+        run: |
+          mkdir -p android-overlay/app/src/main/jniLibs/arm64-v8a
+          cp aim-core/build-android/libaim_core.so android-overlay/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Build APK
+        working-directory: android-overlay
+        run: |
+          gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: aim-overlay-debug
+          path: android-overlay/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
